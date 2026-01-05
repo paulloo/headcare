@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>偏头痛风险预测</title>
+    <style>
+        .risk-high {
+            color: #d32f2f;
+        }
+
+        .risk-medium {
+            color: #f57c00;
+        }
+
+        .risk-low {
+            color: #388e3c;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="risk-display"></div>
+
+    <script>
+        /**
+ * 计算基于天气的偏头痛发病风险概率
+ * @param {Object} weatherData - 当前天气数据
+ * @param {Object} [historicalData] - 历史天气数据（用于计算变化值）
+ * @returns {Object} 包含风险分值和等级的对象
+ */
+        function calculateMigraineRisk(weatherData, historicalData = null) {
+            // 默认权重配置（可根据个人情况调整）
+            const WEIGHTS = {
+                pressure: 0.40,    // 气压变化权重
+                humidity: 0.25,    // 湿度权重
+                temperature: 0.20, // 温度变化权重
+                cloud: 0.15        // 云量/光照权重
+            };
+
+            // 辅助函数：计算气压变化因子
+            function calculatePressureFactor(currentPressure, historicalPressure = null) {
+                if (!historicalPressure) {
+                    // 如果没有历史数据，使用绝对气压值评估
+                    if (currentPressure < 1005) return 0.9;  // 很低气压
+                    if (currentPressure < 1013) return 0.6;  // 低气压
+                    if (currentPressure < 1020) return 0.3;  // 中等气压
+                    return 0.1;  // 高气压，风险较低
+                }
+
+                // 计算24小时气压变化（百帕）
+                const pressureChange = historicalPressure - currentPressure;
+
+                // 气压下降越多，风险越高
+                if (pressureChange >= 10) return 1.0;  // 显著下降
+                if (pressureChange >= 5) return 0.8;   // 明显下降
+                if (pressureChange >= 2) return 0.5;   // 轻微下降
+                if (pressureChange <= -5) return 0.3;  // 显著上升
+                if (pressureChange <= -2) return 0.2;  // 明显上升
+                return 0.1;  // 稳定或微小变化
+            }
+
+            // 辅助函数：计算湿度因子
+            function calculateHumidityFactor(humidity) {
+                if (humidity >= 85) return 1.0;  // 非常高湿度
+                if (humidity >= 75) return 0.8;  // 高湿度
+                if (humidity >= 65) return 0.5;  // 中等湿度
+                if (humidity >= 50) return 0.3;  // 舒适湿度
+                if (humidity >= 30) return 0.2;  // 较低湿度
+                return 0.1;  // 非常干燥
+            }
+
+            // 辅助函数：计算温度变化因子
+            function calculateTemperatureFactor(currentTemp, historicalTemp = null) {
+                if (!historicalTemp) {
+                    // 如果没有历史数据，使用绝对温度评估
+                    const tempCelsius = currentTemp - 273.15; // 开尔文转摄氏度
+
+                    if (tempCelsius < 0 || tempCelsius > 30) return 0.7;  // 极端温度
+                    if (tempCelsius < 5 || tempCelsius > 25) return 0.4;  // 不舒适温度
+                    return 0.1;  // 舒适温度
+                }
+
+                // 计算24小时温度变化（摄氏度）
+                const tempChange = Math.abs((historicalTemp - 273.15) - (currentTemp - 273.15));
+
+                if (tempChange >= 8) return 1.0;   // 剧烈变化
+                if (tempChange >= 5) return 0.7;   // 显著变化
+                if (tempChange >= 3) return 0.4;   // 中等变化
+                return 0.1;  // 微小变化
+            }
+
+            // 辅助函数：计算云量/光照因子
+            function calculateCloudFactor(weatherDescription) {
+                const description = weatherDescription.toLowerCase();
+
+                // 阴天/雨天风险较高
+                if (description.includes('overcast') || description.includes('heavy')) return 0.9;
+                if (description.includes('rain') || description.includes('snow')) return 0.8;
+                if (description.includes('cloud') || description.includes('fog')) return 0.6;
+                if (description.includes('partly') || description.includes('few')) return 0.3;
+                if (description.includes('clear') || description.includes('sunny')) return 0.1;
+
+                return 0.5; // 默认中等风险
+            }
+
+            // 从天气数据中提取参数
+            const currentPressure = weatherData.main.pressure;
+            const currentHumidity = weatherData.main.humidity;
+            const currentTemp = weatherData.main.temp;
+            const weatherDesc = weatherData.weather[0].description;
+
+            // 历史数据（如果有）
+            const historicalPressure = historicalData?.main?.pressure || null;
+            const historicalTemp = historicalData?.main?.temp || null;
+
+            // 计算各因子值
+            const pressureFactor = calculatePressureFactor(currentPressure, historicalPressure);
+            const humidityFactor = calculateHumidityFactor(currentHumidity);
+            const tempFactor = calculateTemperatureFactor(currentTemp, historicalTemp);
+            const cloudFactor = calculateCloudFactor(weatherDesc);
+
+            // 计算加权风险分值
+            const riskScore =
+                WEIGHTS.pressure * pressureFactor +
+                WEIGHTS.humidity * humidityFactor +
+                WEIGHTS.temperature * tempFactor +
+                WEIGHTS.cloud * cloudFactor;
+
+            // 确定风险等级
+            let riskLevel, riskDescription, suggestions;
+
+            if (riskScore >= 0.7) {
+                riskLevel = "high";
+                riskDescription = "高风险";
+                suggestions = [
+                    "尽量避免户外活动",
+                    "保持规律作息，保证充足睡眠",
+                    "多喝水，避免咖啡因和酒精",
+                    "准备应急药物",
+                    "保持室内环境稳定"
+                ];
+            } else if (riskScore >= 0.4) {
+                riskLevel = "medium";
+                riskDescription = "中等风险";
+                suggestions = [
+                    "注意休息，避免过度劳累",
+                    "保持水分摄入",
+                    "避免已知的个人诱因",
+                    "准备偏头痛应急计划"
+                ];
+            } else {
+                riskLevel = "low";
+                riskDescription = "低风险";
+                suggestions = [
+                    "保持健康作息",
+                    "正常活动，无需特别预防"
+                ];
+            }
+
+            // 返回完整结果
+            return {
+                riskScore: Math.round(riskScore * 100) / 100, // 保留两位小数
+                riskLevel: riskLevel,
+                riskDescription: riskDescription,
+                probability: `${Math.round(riskScore * 100)}%`,
+                factors: {
+                    pressure: {
+                        value: currentPressure,
+                        factor: pressureFactor,
+                        contribution: Math.round(WEIGHTS.pressure * pressureFactor * 100) / 100
+                    },
+                    humidity: {
+                        value: `${currentHumidity}%`,
+                        factor: humidityFactor,
+                        contribution: Math.round(WEIGHTS.humidity * humidityFactor * 100) / 100
+                    },
+                    temperature: {
+                        value: `${Math.round(currentTemp - 273.15)}°C`,
+                        factor: tempFactor,
+                        contribution: Math.round(WEIGHTS.temperature * tempFactor * 100) / 100
+                    },
+                    cloud: {
+                        value: weatherDesc,
+                        factor: cloudFactor,
+                        contribution: Math.round(WEIGHTS.cloud * cloudFactor * 100) / 100
+                    }
+                },
+                suggestions: suggestions,
+                timestamp: new Date().toISOString()
+            };
+        }
+
+        /**
+         * 批量处理天气预报数据，预测未来风险趋势
+         * @param {Array} forecastData - 天气预报数组
+         * @param {Object} currentData - 当前天气数据作为历史参考
+         * @returns {Array} 未来风险预测数组
+         */
+        function predictMigraineRiskTrend(forecastData, currentData) {
+            if (!forecastData || !forecastData.length) return [];
+
+            return forecastData.map((dayForecast, index) => {
+                // 使用当前数据作为历史参考（对于第一天）
+                const historicalData = index === 0 ? currentData : forecastData[index - 1];
+
+                const riskResult = calculateMigraineRisk(dayForecast, historicalData);
+
+                return {
+                    date: dayForecast.dt ? new Date(dayForecast.dt * 1000).toLocaleDateString() : `Day ${index + 1}`,
+                    ...riskResult,
+                    // 简化输出
+                    simplified: {
+                        date: dayForecast.dt ? new Date(dayForecast.dt * 1000).toLocaleDateString() : `Day ${index + 1}`,
+                        score: riskResult.riskScore,
+                        level: riskResult.riskLevel,
+                        probability: riskResult.probability
+                    }
+                };
+            });
+        }
+
+        // 示例1：使用你提供的当前数据
+        const currentWeather = {
+            "main": {
+                "temp": 279.04,
+                "pressure": 1026,
+                "humidity": 70
+            },
+            "weather": [{
+                "description": "overcast clouds",
+                "main": "Clouds"
+            }],
+            "dt": 1767528965
+        };
+
+        // 假设的历史数据（24小时前）
+        const historicalWeather = {
+            "main": {
+                "temp": 281.15, // 约高2°C
+                "pressure": 1028, // 高2百帕
+                "humidity": 65
+            }
+        };
+
+        // 计算当前风险
+        const riskResult = calculateMigraineRisk(currentWeather, historicalWeather);
+        console.log("当前偏头痛风险评估:", riskResult);
+
+        // 示例2：预测未来几天风险
+        const forecastExample = [
+            {
+                "dt": 1767615365,
+                "main": { "temp": 278.15, "pressure": 1020, "humidity": 75 },
+                "weather": [{ "description": "light rain", "main": "Rain" }]
+            },
+            {
+                "dt": 1767701765,
+                "main": { "temp": 276.15, "pressure": 1015, "humidity": 80 },
+                "weather": [{ "description": "moderate rain", "main": "Rain" }]
+            }
+        ];
+
+        const trendResult = predictMigraineRiskTrend(forecastExample, currentWeather);
+        console.log("未来风险趋势:", trendResult);
+
+        // 示例3：输出格式化报告
+        function generateRiskReport(result) {
+            console.log(`
+                === 偏头痛天气风险评估报告 ===
+                风险分数: ${result.riskScore}
+                风险等级: ${result.riskDescription}
+                发病概率: ${result.probability}
+
+                影响因素分析:
+                - 气压: ${result.factors.pressure.value}hPa (贡献度: ${result.factors.pressure.contribution})
+                - 湿度: ${result.factors.humidity.value} (贡献度: ${result.factors.humidity.contribution})
+                - 温度: ${result.factors.temperature.value} (贡献度: ${result.factors.temperature.contribution})
+                - 天气: ${result.factors.cloud.value} (贡献度: ${result.factors.cloud.contribution})
+
+                建议措施:
+                ${result.suggestions.map(s => `• ${s}`).join('\n')}
+=============================
+    `);
+        }
+
+        // 根据个人敏感性调整权重
+        const myPersonalWeights = {
+            pressure: 0.50,    // 我对气压特别敏感
+            humidity: 0.20,    // 湿度影响中等
+            temperature: 0.15, // 温度影响较小
+            cloud: 0.15        // 光照影响中等
+        };
+
+        // 创建个人化版本
+        function createPersonalizedCalculator(customWeights, customFactors = {}) {
+            return function (weatherData, historicalData) {
+                const result = calculateMigraineRisk(weatherData, historicalData);
+                // 使用自定义权重重新计算
+                // ... 这里可以实现个性化计算逻辑
+                return result;
+            };
+        }
+
+        const myMigraineCalculator = createPersonalizedCalculator(myPersonalWeights);
+        generateRiskReport(riskResult);
+        // 从API获取天气数据后调用
+        async function updateRiskDisplay() {
+            try {
+                const response = await fetch('https://api.openweathermap.org/data/2.5/weather?q=Suzhou&appid=f11a82bc0ba203a42a65f599bede8025');
+                const weatherData = await response.json();
+
+                const risk = myMigraineCalculator(weatherData)
+                // const risk = calculateMigraineRisk(weatherData);
+
+                const display = document.getElementById('risk-display');
+                display.innerHTML = `
+                    <h2 class="risk-${risk.riskLevel}">当前风险: ${risk.riskDescription}</h2>
+                    <p>发病概率: ${risk.probability}</p>
+                    <p>主要影响因素: ${Object.entries(risk.factors)
+                        .sort((a, b) => b[1].contribution - a[1].contribution)
+                        .map(([key, value]) => `${key}: ${value.contribution}`)
+                        .join(', ')}</p>
+                `;
+            } catch (error) {
+                console.error('获取天气数据失败:', error);
+            }
+        }
+        updateRiskDisplay()
+    </script>
+</body>
+
+</html>
